@@ -25,6 +25,7 @@ if (isset($_POST['download'])) {
 }
 
 $installed = unifi_chroot_installed();
+$available = unifi_chroot_available();
 $running = unifi_chroot_running();
 $pgtitle = ['Services', 'UniFi'];
 include('head.inc');
@@ -41,6 +42,11 @@ $log = is_file(UNIFI_CHROOT_LOG) ? implode("\n", array_slice(file(UNIFI_CHROOT_L
 		<table class="table">
 			<tr><th>Status</th><td><?=$installed ? ($running ? 'running' : 'stopped') : 'not set up'?></td></tr>
 			<tr><th>Version</th><td><?=htmlspecialchars(unifi_chroot_version())?></td></tr>
+			<tr><th>This package</th><td>unifi-chroot <?=htmlspecialchars(unifi_chroot_package_version())?>
+<?php if ($available): ?>
+				<span class="text-warning">(<?=htmlspecialchars($available)?> is available)</span>
+<?php endif; ?>
+			</td></tr>
 		</table>
 	</div>
 </div>
@@ -50,7 +56,12 @@ $log = is_file(UNIFI_CHROOT_LOG) ? implode("\n", array_slice(file(UNIFI_CHROOT_L
 <button class="btn btn-success" name="action" value="start">Start</button>
 <button class="btn btn-warning" name="action" value="stop">Stop</button>
 <button class="btn btn-warning" name="action" value="restart">Restart</button>
-<button class="btn btn-info" name="action" value="update">Update packages</button>
+<button class="btn btn-info" name="action" value="update">Update UniFi</button>
+<?php endif; ?>
+<?php if ($available): ?>
+<button class="btn btn-primary" name="action" value="self-update" title="Restarts the controller">Update this package to <?=htmlspecialchars($available)?></button>
+<?php else: ?>
+<button class="btn btn-default" name="action" value="self-check">Check for package updates</button>
 <?php endif; ?>
 <?php if ($backups = unifi_chroot_backups()): ?>
 <div class="panel panel-default">

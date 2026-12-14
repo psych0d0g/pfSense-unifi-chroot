@@ -1,7 +1,7 @@
 #!/bin/sh
 # Builds unifi-chroot-<version>.pkg. Needs pkg(8), runs on FreeBSD or pfSense.
 set -e
-VERSION=${1:-0.2.0}
+VERSION=${1:-0.3.0}
 cd "$(dirname "$0")"
 W=$(mktemp -d); trap 'rm -rf "$W"' EXIT
 mkdir "$W/meta"; cp -R files "$W/stage"

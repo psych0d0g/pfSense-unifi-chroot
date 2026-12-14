@@ -7,6 +7,7 @@ require_once('util.inc');
 define('UNIFI_CHROOT_CMD', '/usr/local/sbin/unifi-chroot');
 define('UNIFI_CHROOT_ROOT', '/unifi');
 define('UNIFI_CHROOT_LOG', '/var/log/unifi-chroot.log');
+define('UNIFI_CHROOT_AVAILABLE', '/var/db/unifi-chroot.available');
 define('UNIFI_CHROOT_BACKUPS', UNIFI_CHROOT_ROOT . '/usr/local/share/java/unifi/data/backup/autobackup');
 
 function unifi_chroot_installed() {
@@ -23,9 +24,19 @@ function unifi_chroot_version() {
 	    trim((string)shell_exec(UNIFI_CHROOT_CMD . ' version 2>/dev/null')) : '';
 }
 
+function unifi_chroot_package_version() {
+	return trim((string)shell_exec('/usr/local/sbin/pkg-static query %v unifi-chroot 2>/dev/null'));
+}
+
+/* Newer version of this package found by the last check, or '' */
+function unifi_chroot_available() {
+	$latest = is_file(UNIFI_CHROOT_AVAILABLE) ? trim((string)file_get_contents(UNIFI_CHROOT_AVAILABLE)) : '';
+	return preg_match('/^[0-9A-Za-z.,_]+$/D', $latest) && ($latest !== unifi_chroot_package_version()) ? $latest : '';
+}
+
 /* Run long actions in the background. The script itself locks against parallel runs. */
 function unifi_chroot_background($action) {
-	if (!in_array($action, ['setup', 'start', 'stop', 'restart', 'update'], true)) {
+	if (!in_array($action, ['setup', 'start', 'stop', 'restart', 'update', 'self-check', 'self-update'], true)) {
 		return;
 	}
 	/* mwexec_bg appends "> /dev/null", hence the extra shell for the log */

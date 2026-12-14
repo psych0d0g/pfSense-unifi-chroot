@@ -14,7 +14,10 @@ SUPERVISOR=/var/run/unifi/supervisor.pid
 PIDFILE=/var/run/unifi/unifi.pid
 LOCK=/var/run/unifi-chroot.$NAME.lock
 KEEP_SNAPSHOTS=3
-PATH=/sbin:/bin:/usr/sbin:/usr/bin
+# Repository of this package itself, see self_check. The variable is for tests.
+REPOS=${UNIFI_CHROOT_REPOS:-/usr/local/share/pfSense-pkg-unifi-chroot/repos}
+AVAILABLE=/var/db/unifi-chroot.available
+PATH=/sbin:/bin:/usr/sbin:/usr/bin:/usr/local/sbin
 export PATH
 
 die() { echo "ERROR: $*" >&2; exit 1; }
@@ -133,12 +136,45 @@ version() {
     return 1
 }
 
+# The package repository is only configured for these commands, never system-wide
+self_pkg() { pkg-static -o "REPOS_DIR=$REPOS" "$@"; }
+
+# Writes the version available in the repository to $AVAILABLE
+self_check() {
+    self_pkg update -q -r unifi-chroot || die "The package repository cannot be read"
+    installed=$(pkg-static query %v unifi-chroot) || die "The package is not installed"
+    latest=$(self_pkg rquery -U -r unifi-chroot %v unifi-chroot | head -n 1)
+    [ -n "$latest" ] || die "The package repository is empty or its signature is invalid"
+    if [ "$(pkg-static version -t "$installed" "$latest")" = "<" ]; then
+        echo "$latest" > "$AVAILABLE"
+        echo "unifi-chroot $latest is available, installed is $installed."
+        return 0
+    fi
+    : > "$AVAILABLE"
+    echo "unifi-chroot $installed is up to date."
+    return 1
+}
+
+# Replaces this package. Its install scripts stop and start UniFi themselves and
+# need the lock for that, so this must not hold it.
+self_update() {
+    self_check || return 0
+    self_pkg upgrade -y -U -r unifi-chroot unifi-chroot || die "Updating the package failed"
+    : > "$AVAILABLE"
+    echo "Now running unifi-chroot $(pkg-static query %v unifi-chroot)."
+}
+
 # Never run two state-changing commands at the same time
 case "$1" in
     setup|start|stop|restart|update|umount)
         if [ "$UNIFI_CHROOT_LOCKED" != "$LOCK" ]; then
             UNIFI_CHROOT_LOCKED=$LOCK; export UNIFI_CHROOT_LOCKED
             exec lockf -k -t 150 "$LOCK" /bin/sh "$0" "$@"
+        fi ;;
+    self-check|self-update)
+        if [ "$UNIFI_CHROOT_SELF" != "$LOCK" ]; then
+            UNIFI_CHROOT_SELF=$LOCK; export UNIFI_CHROOT_SELF
+            exec lockf -k -t 0 "$LOCK.self" /bin/sh "$0" "$@"
         fi ;;
 esac
 
@@ -150,9 +186,12 @@ case "$1" in
     status)  svc onestatus ;;
     version) version ;;
     update)  update ;;
+    self-check)  self_check || true ;;
+    # One block, so that the shell has read it all before the file is replaced
+    self-update) self_update; exit $? ;;
     shell)   prepare; in_chroot /bin/sh ;;
     umount)  for m in dev/fd dev proc; do
                  if is_mounted "$ROOT/$m"; then umount "$ROOT/$m"; fi
              done ;;
-    *)       echo "Usage: $0 setup|start|stop|restart|status|version|update|shell|umount"; exit 2 ;;
+    *)       echo "Usage: $0 setup|start|stop|restart|status|version|update|self-check|self-update|shell|umount"; exit 2 ;;
 esac
