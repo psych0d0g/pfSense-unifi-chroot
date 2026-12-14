@@ -1,5 +1,7 @@
 # pfSense-unifi-chroot
 
+[![build](https://github.com/psych0d0g/pfSense-unifi-chroot/actions/workflows/build.yml/badge.svg)](https://github.com/psych0d0g/pfSense-unifi-chroot/actions/workflows/build.yml)
+
 Run the UniFi Network controller on pfSense CE without installing a single FreeBSD package into pfSense itself.
 
 UniFi, Java and MongoDB live in their own FreeBSD userland (a chroot) on a separate ZFS dataset, `<pool>/unifi`. The pfSense package only contains the glue: a shell script, a service and a page in the WebGUI.
@@ -29,12 +31,15 @@ With this package:
 
 ## Installation
 
-There is no prebuilt package yet. Build it on pfSense or any FreeBSD machine:
+Download the package and its checksum from the [latest release](https://github.com/psych0d0g/pfSense-unifi-chroot/releases/latest), then on pfSense as root:
 
 ```sh
-./build.sh
-pkg add dist/unifi-chroot-0.2.0.pkg
+fetch https://github.com/psych0d0g/pfSense-unifi-chroot/releases/download/v0.2.0/unifi-chroot-0.2.0.pkg
+sha256 -q unifi-chroot-0.2.0.pkg      # compare with the .sha256 file of the release
+pkg add unifi-chroot-0.2.0.pkg
 ```
+
+To build it yourself, run `./build.sh` on pfSense or any FreeBSD machine. The releases are built by [GitHub Actions](.github/workflows/build.yml).
 
 Then open *Services > UniFi* and click **Set up**, or run `unifi-chroot setup`. This downloads the FreeBSD 14.5 base system, checks its SHA-256 checksum, and installs the `unifi9` package from the FreeBSD repository. Click **Start** afterwards. The controller is available at `https://<pfSense>:8443`.
 
@@ -76,9 +81,10 @@ Used on one production firewall so far. Tested there:
 
 | | pfSense CE 2.8.1 | pfSense CE 2.9.2 |
 |---|---|---|
-| Install, uninstall, start, stop, update | yes | not repeated |
+| Install, uninstall, start, stop | yes | yes |
+| Update from the WebGUI page | yes | not repeated |
 | Start after a reboot | yes | yes |
-| Restart after the process exits | yes | not repeated |
+| Restart after the process exits | yes | yes |
 | Survives the upgrade from 2.8.1 to 2.9.2 | | yes |
 
 Not tested: the **Set up** button on a fresh system, pfSense Plus, UFS installations (not supported) and the `unifi10` package.
