@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<packagegui>
+	<name>unifi_chroot</name>
+	<title>Services/UniFi</title>
+	<include_file>/usr/local/pkg/unifi_chroot.inc</include_file>
+	<menu>
+		<name>UniFi</name>
+		<section>Services</section>
+		<url>/unifi_chroot.php</url>
+	</menu>
+	<service>
+		<name>unifi_chroot</name>
+		<rcfile>unifi_chroot.sh</rcfile>
+		<executable>java</executable>
+		<description><![CDATA[UniFi Network (chroot)]]></description>
+		<custom_php_service_status_command><![CDATA[(mwexec("/usr/local/sbin/unifi-chroot status >/dev/null 2>&1", true) == 0)]]></custom_php_service_status_command>
+	</service>
+	<custom_php_install_command>unifi_chroot_install();</custom_php_install_command>
+	<custom_php_resync_config_command>unifi_chroot_resync();</custom_php_resync_config_command>
+	<custom_php_deinstall_command>unifi_chroot_deinstall();</custom_php_deinstall_command>
+</packagegui>

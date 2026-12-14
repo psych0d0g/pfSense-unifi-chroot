@@ -1,0 +1,158 @@
+#!/bin/sh
+# unifi-chroot -- UniFi Network in its own FreeBSD userland on pfSense.
+# The userland lives on a separate ZFS dataset outside the boot environments.
+# This script never deletes it, it only prunes old snapshots that it created
+# itself before updates.
+
+# A different name is only meant for tests (dataset <pool>/<name>, mounted at /<name>)
+NAME=${UNIFI_CHROOT_NAME:-unifi}
+ROOT=/$NAME
+RELEASE=14.5-RELEASE
+BASE_SHA256=d16b68fe0e9e136ce67ab1084042c848bbffecd1eb295f206bd1c6785deb45a4
+UNIFI_PKG=unifi9
+SUPERVISOR=/var/run/unifi/supervisor.pid
+PIDFILE=/var/run/unifi/unifi.pid
+LOCK=/var/run/unifi-chroot.$NAME.lock
+KEEP_SNAPSHOTS=3
+PATH=/sbin:/bin:/usr/sbin:/usr/bin
+export PATH
+
+die() { echo "ERROR: $*" >&2; exit 1; }
+is_mounted() { mount -p | awk -v m="$1" '$2 == m { f = 1 } END { exit !f }'; }
+dataset() { echo "$(zfs list -H -o name / | cut -d/ -f1)/$NAME"; }
+in_chroot() { chroot "$ROOT" "$@"; }
+svc() { in_chroot /usr/sbin/service unifi "$1"; }
+# -L: only valid while daemon(8) holds the lock on the file, so a stale PID file
+# after a crash never matches an unrelated process.
+supervised() { pgrep -q -L -F "$ROOT$SUPERVISOR" 2>/dev/null; }
+
+prepare() {
+    is_mounted "$ROOT" || zfs mount "$(dataset)" || die "The dataset is missing, run first: $0 setup"
+    [ -x "$ROOT/bin/sh" ] || die "$ROOT contains no FreeBSD, run first: $0 setup"
+    is_mounted "$ROOT/dev"    || mount -t devfs devfs "$ROOT/dev"        || exit 1
+    is_mounted "$ROOT/dev/fd" || mount -t fdescfs fdescfs "$ROOT/dev/fd" || exit 1
+    is_mounted "$ROOT/proc"   || mount -t procfs proc "$ROOT/proc"       || exit 1
+    cp /etc/resolv.conf "$ROOT/etc/resolv.conf"
+    [ ! -f /etc/localtime ] || cp /etc/localtime "$ROOT/etc/localtime"
+    # UniFi exits after a restore and expects to be started again. The rc script
+    # of the port uses daemon(8), -R makes it restart the process.
+    mkdir -p "$ROOT/etc/rc.conf.d"
+    echo "unifi_flags=\"-R 5 -P $SUPERVISOR\"" > "$ROOT/etc/rc.conf.d/unifi"
+}
+
+setup() {
+    ds=$(dataset)
+    zfs list "$ds" >/dev/null 2>&1 ||
+        zfs create -o mountpoint="$ROOT" -o canmount=on -o exec=on -o setuid=on "$ds" || exit 1
+    is_mounted "$ROOT" || zfs mount "$ds" || exit 1
+    if [ ! -x "$ROOT/bin/sh" ]; then
+        f="$ROOT/base.txz"
+        fetch -o "$f" "https://download.freebsd.org/releases/amd64/$RELEASE/base.txz" || die "Download failed"
+        [ "$(sha256 -q "$f")" = "$BASE_SHA256" ] || { rm -f "$f"; die "Checksum mismatch of base.txz"; }
+        tar -xpf "$f" -C "$ROOT" || die "Extracting base.txz failed"
+        rm -f "$f"
+    fi
+    prepare
+    in_chroot /usr/bin/env ASSUME_ALWAYS_YES=yes pkg bootstrap || die "pkg bootstrap failed"
+    version >/dev/null || in_chroot /usr/sbin/pkg install -y "$UNIFI_PKG" || die "Installing $UNIFI_PKG failed"
+    echo "Setup complete."
+}
+
+start() {
+    prepare
+    if supervised; then
+        echo "UniFi is already running."
+    elif svc onestatus >/dev/null 2>&1; then
+        echo "UniFi is already running, but unsupervised. Run once: $0 restart"
+    else
+        rm -f "$ROOT$SUPERVISOR"
+        svc onestart
+    fi
+}
+
+is_mongod() { [ "$(ps -o comm= -p "$1")" = mongod ]; }
+
+# wait_gone <seconds> <check...>: wait until the check fails
+wait_gone() {
+    n=$1; shift
+    while "$@" >/dev/null 2>&1; do
+        [ $n -gt 0 ] || return 1
+        n=$((n - 1)); sleep 1
+    done
+}
+
+# Do not use "service unifi stop": its pwait(1) from FreeBSD 14.5 never returns
+# on the kernel of pfSense 2.8.1.
+stop() {
+    [ -x "$ROOT/usr/sbin/service" ] || return 0
+    pid=; children=
+    if svc onestatus >/dev/null 2>&1; then
+        pid=$(cat "$ROOT$PIDFILE")
+        children=$(pgrep -P "$pid")
+    fi
+    if supervised; then
+        # daemon(8) forwards TERM to Java and does not restart it afterwards
+        echo "Stopping UniFi ..."
+        pkill -TERM -L -F "$ROOT$SUPERVISOR"
+    elif [ -n "$pid" ]; then
+        echo "Stopping UniFi ..."
+        kill -TERM "$pid"
+    fi
+    # Java first, then a leftover MongoDB, the supervisor last: daemon(8) waits as
+    # long as a child process keeps its output open.
+    wait_gone 120 svc onestatus || die "UniFi does not exit"
+    for c in $children; do
+        wait_gone 10 is_mongod "$c" && continue
+        kill -TERM "$c"
+        wait_gone 60 is_mongod "$c" || die "MongoDB does not exit"
+    done
+    wait_gone 30 supervised || die "The supervisor does not exit"
+    echo "UniFi is stopped."
+}
+
+update() {
+    ds=$(dataset)
+    prepare
+    # Download first, then stop: a failed download causes no downtime
+    in_chroot /usr/sbin/pkg upgrade -F -y || die "Downloading the updates failed"
+    stop || die "UniFi cannot be stopped"
+    zfs snapshot "$ds@before-update-$(date +%Y%m%d-%H%M%S)" || { start; die "Creating the snapshot failed"; }
+    in_chroot /usr/sbin/pkg upgrade -y
+    rc=$?
+    start
+    [ $rc -eq 0 ] || die "pkg upgrade failed, the previous state is in the snapshot"
+    zfs list -H -d 1 -t snapshot -o name -S creation "$ds" | grep "^$ds@before-update-" |
+        tail -n +$((KEEP_SNAPSHOTS + 1)) | while read -r s; do zfs destroy "$s"; done
+    echo "Update complete."
+}
+
+version() {
+    for p in unifi9 unifi10; do
+        in_chroot /usr/sbin/pkg query '%n %v' "$p" 2>/dev/null && return 0
+    done
+    return 1
+}
+
+# Never run two state-changing commands at the same time
+case "$1" in
+    setup|start|stop|restart|update|umount)
+        if [ "$UNIFI_CHROOT_LOCKED" != "$LOCK" ]; then
+            UNIFI_CHROOT_LOCKED=$LOCK; export UNIFI_CHROOT_LOCKED
+            exec lockf -k -t 150 "$LOCK" /bin/sh "$0" "$@"
+        fi ;;
+esac
+
+case "$1" in
+    setup)   setup ;;
+    start)   start ;;
+    stop)    stop ;;
+    restart) stop && start ;;
+    status)  svc onestatus ;;
+    version) version ;;
+    update)  update ;;
+    shell)   prepare; in_chroot /bin/sh ;;
+    umount)  for m in dev/fd dev proc; do
+                 if is_mounted "$ROOT/$m"; then umount "$ROOT/$m"; fi
+             done ;;
+    *)       echo "Usage: $0 setup|start|stop|restart|status|version|update|shell|umount"; exit 2 ;;
+esac

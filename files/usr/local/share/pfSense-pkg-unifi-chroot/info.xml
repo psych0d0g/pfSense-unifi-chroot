@@ -1,0 +1,10 @@
+<?xml version="1.0"?>
+<pfsensepkgs>
+	<package>
+		<name>unifi-chroot</name>
+		<internal_name>unifi_chroot</internal_name>
+		<descr><![CDATA[UniFi Network in its own FreeBSD userland]]></descr>
+		<version>@VERSION@</version>
+		<configurationfile>unifi_chroot.xml</configurationfile>
+	</package>
+</pfsensepkgs>
