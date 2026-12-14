@@ -76,7 +76,7 @@ is_mongod() { [ "$(ps -o comm= -p "$1")" = mongod ]; }
 wait_gone() {
     n=$1; shift
     while "$@" >/dev/null 2>&1; do
-        [ $n -gt 0 ] || return 1
+        [ "$n" -gt 0 ] || return 1
         n=$((n - 1)); sleep 1
     done
 }
